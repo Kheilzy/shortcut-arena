@@ -1,4 +1,4 @@
-import type { LaneIndex, PackId, ShortcutPack, TempoConfig, TempoId } from '../types/game';
+import type { LaneIndex, PackId, ShortcutPack } from '../types/game';
 
 export interface LaneTheme {
   index: LaneIndex;
@@ -43,51 +43,6 @@ export const LANE_THEMES: readonly LaneTheme[] = [
     dimHex: '#0F4F3B',
   },
 ] as const;
-
-export const TEMPOS: Record<TempoId, TempoConfig> = {
-  chill: {
-    id: 'chill',
-    label: 'Chill',
-    subtitle: 'Warm-up muscle memory',
-    bpm: 88,
-    noteCount: 20,
-    approachSeconds: 2.85,
-    beatSpacing: [3, 4],
-    windowScale: 1.25,
-    maxTier: 2,
-    basePoints: 100,
-  },
-  flow: {
-    id: 'flow',
-    label: 'Flow',
-    subtitle: 'Rhythmic daily speed',
-    bpm: 112,
-    noteCount: 28,
-    approachSeconds: 2.35,
-    beatSpacing: [2.5, 3.5],
-    windowScale: 1.0,
-    maxTier: 3,
-    basePoints: 150,
-  },
-  turbo: {
-    id: 'turbo',
-    label: 'Turbo',
-    subtitle: 'High-tempo mastery',
-    bpm: 136,
-    noteCount: 36,
-    approachSeconds: 1.9,
-    beatSpacing: [2, 3],
-    windowScale: 0.85,
-    maxTier: 3,
-    basePoints: 220,
-  },
-};
-
-export const TEMPO_LIST: readonly TempoConfig[] = [
-  TEMPOS.chill,
-  TEMPOS.flow,
-  TEMPOS.turbo,
-];
 
 export const PACKS: Record<PackId, ShortcutPack> = {
   vscode: {

@@ -2,15 +2,7 @@ export type PlatformOS = 'win' | 'mac';
 
 export type PackId = 'vscode' | 'figma' | 'productivity';
 
-export type TempoId = 'chill' | 'flow' | 'turbo';
-
-export type GameMode = 'arcade' | 'practice';
-
 export type LaneIndex = 0 | 1 | 2 | 3;
-
-export type Judgment = 'perfect' | 'good' | 'miss';
-
-export type Grade = 'S+' | 'S' | 'A' | 'B' | 'C' | 'D';
 
 export interface KeyCombo {
   /** Physical KeyboardEvent.code, e.g. 'KeyP', 'Digit1', 'Slash', 'ArrowUp', 'F2' */
@@ -45,81 +37,67 @@ export interface ShortcutPack {
   shortcuts: ShortcutItem[];
 }
 
-export interface TempoConfig {
-  id: TempoId;
-  label: string;
-  subtitle: string;
+export interface LevelConfig {
+  level: number;
   bpm: number;
-  noteCount: number;
-  /** Seconds from top of highway to hit line */
-  approachSeconds: number;
-  /** Beats between consecutive notes (min/max) */
-  beatSpacing: [number, number];
-  /** Timing window multiplier (wider for chill, tighter for turbo) */
-  windowScale: number;
-  /** Max shortcut tier included */
+  /** Beats between each downward step of the brick wall */
+  beatsPerStep: number;
+  /** Fraction of a brick row height descended per step */
+  stepRowFraction: number;
+  /** Maximum shortcut tier unlocked at this level */
   maxTier: 1 | 2 | 3;
-  /** Base score per perfect hit */
-  basePoints: number;
+  /** Minimum active bricks kept on screen before forcing an early fresh wave */
+  minActiveBricks: number;
+  /** Score multiplier for this level */
+  scoreMultiplier: number;
 }
 
-export interface ChartNote {
+export interface BrickEntity {
   uid: string;
   shortcut: ShortcutItem;
-  lane: LaneIndex;
-  /** Target hit time in seconds from track start (t = 0) */
-  targetTime: number;
-  beatNumber: number;
-  status: 'pending' | 'hit' | 'missed';
-  judgment?: Judgment;
-  /** Signed timing error in ms (negative = early, positive = late) */
-  deltaMs?: number;
+  col: number;
+  /** Logical row in the descending wall (0 = initial bottom row, negative = newer rows above) */
+  gridRow: number;
+  state: 'active' | 'destroyed';
+  spawnedAtMs: number;
 }
 
-export interface HitFeedback {
-  id: number;
-  lane: LaneIndex;
-  judgment: Judgment | 'wrong';
-  deltaMs: number;
-  label: string;
-  createdAt: number;
+export interface ArenaLayout {
+  width: number;
+  height: number;
+  cols: number;
+  playLeft: number;
+  playWidth: number;
+  gap: number;
+  brickWidth: number;
+  brickHeight: number;
+  rowPitch: number;
+  wallTopStartY: number;
+  deskFloorY: number;
+  programmerX: number;
+  programmerY: number;
 }
 
-export interface ShortcutStat {
-  shortcut: ShortcutItem;
-  hits: number;
-  perfects: number;
-  misses: number;
-  wrongAttempts: number;
-}
-
-export interface RunSummary {
+export interface BrickRunSummary {
   packId: PackId;
-  tempoId: TempoId;
   os: PlatformOS;
-  mode: GameMode;
-  cleared: boolean;
   score: number;
   isNewBest: boolean;
   previousBest: number;
-  accuracy: number;
-  grade: Grade;
-  maxCombo: number;
-  perfectCount: number;
-  goodCount: number;
-  missCount: number;
+  levelReached: number;
+  peakBpm: number;
+  bricksDestroyed: number;
+  bestShockwaveChain: number;
   wrongKeyCount: number;
-  avgDeltaMs: number;
-  totalNotes: number;
-  weakestShortcuts: ShortcutStat[];
-  allStats: ShortcutStat[];
+  survivalSeconds: number;
+  /** Bottom-most surviving shortcuts that reached the danger zone */
+  threateningShortcuts: ShortcutItem[];
 }
 
 export interface PersonalBestRecord {
   bestScore: number;
-  bestAccuracy: number;
-  bestGrade: Grade;
-  bestMaxCombo: number;
+  bestLevel: number;
+  bestChain: number;
   runsCompleted: number;
   updatedAt: string;
 }
@@ -127,7 +105,7 @@ export interface PersonalBestRecord {
 export interface ArenaStorageData {
   records: Record<string, PersonalBestRecord>;
   totalRuns: number;
-  totalNotesHit: number;
+  totalBricksDestroyed: number;
 }
 
 export interface HeldModifiers {

@@ -10,11 +10,9 @@ import { detectDefaultOS } from './engine/shortcutMatcher';
 import { getPersonalBest, loadArenaStorage, saveRunToStorage } from './engine/storage';
 import type {
   ArenaStorageData,
-  GameMode,
+  BrickRunSummary,
   PackId,
   PlatformOS,
-  RunSummary,
-  TempoId,
 } from './types/game';
 
 type Screen = 'lobby' | 'arena' | 'result';
@@ -27,16 +25,13 @@ export default function App() {
   );
 
   const [selectedPack, setSelectedPack] = useState<PackId>('vscode');
-  const [selectedTempo, setSelectedTempo] = useState<TempoId>('flow');
-  const [selectedMode, setSelectedMode] = useState<GameMode>('arcade');
-
   const [screen, setScreen] = useState<Screen>('lobby');
   const [runNonce, setRunNonce] = useState(1);
   const [muted, setMuted] = useState(false);
   const [cheatSheetOpen, setCheatSheetOpen] = useState(false);
 
   const [storage, setStorage] = useState<ArenaStorageData>(() => loadArenaStorage());
-  const [lastSummary, setLastSummary] = useState<RunSummary | null>(null);
+  const [lastSummary, setLastSummary] = useState<BrickRunSummary | null>(null);
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -53,25 +48,18 @@ export default function App() {
     setScreen('arena');
   }, []);
 
-  const handleComplete = useCallback((summary: RunSummary) => {
+  const handleComplete = useCallback((summary: BrickRunSummary) => {
     const updated = saveRunToStorage(summary);
     setStorage(updated);
     setLastSummary(summary);
     setScreen('result');
   }, []);
 
-  const handleSwitchModeAndReplay = useCallback((nextMode: GameMode) => {
-    audioEngine.unlock();
-    setSelectedMode(nextMode);
-    setRunNonce((n) => n + 1);
-    setScreen('arena');
-  }, []);
-
   const currentPreviousBest =
-    getPersonalBest(storage, selectedPack, selectedTempo, os)?.bestScore ?? 0;
+    getPersonalBest(storage, selectedPack, os)?.bestScore ?? 0;
 
   return (
-    <div className="studio-grid-bg flex min-h-screen flex-col text-slate-100">
+    <div className="flex min-h-screen flex-col bg-[#070A12] text-slate-100">
       <TopBar
         os={os}
         onChangeOS={setOS}
@@ -89,10 +77,6 @@ export default function App() {
         <LobbyView
           selectedPack={selectedPack}
           onSelectPack={setSelectedPack}
-          selectedTempo={selectedTempo}
-          onSelectTempo={setSelectedTempo}
-          selectedMode={selectedMode}
-          onSelectMode={setSelectedMode}
           os={os}
           emulateMacCmdOnWin={emulateMacCmdOnWin}
           storage={storage}
@@ -104,9 +88,7 @@ export default function App() {
       {screen === 'arena' && (
         <ArenaView
           packId={selectedPack}
-          tempoId={selectedTempo}
           os={os}
-          mode={selectedMode}
           emulateMacCmdOnWin={emulateMacCmdOnWin}
           previousBest={currentPreviousBest}
           runNonce={runNonce}
@@ -120,7 +102,6 @@ export default function App() {
         <ResultView
           summary={lastSummary}
           onReplay={handleLaunch}
-          onSwitchModeAndReplay={handleSwitchModeAndReplay}
           onBackToLobby={() => setScreen('lobby')}
         />
       )}

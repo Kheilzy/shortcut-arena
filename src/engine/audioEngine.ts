@@ -2,16 +2,15 @@ function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-// Minor pentatonic intervals for pleasant musical synth feedback
-const PENTATONIC_OFFSETS = [0, 3, 5, 7, 10, 12, 15, 17, 19];
-const BASS_PROGRESSION = [0, 0, -2, 3]; // 4-bar studio groove progression
+const PENTATONIC = [0, 3, 5, 7, 10, 12, 15, 17, 19];
+const BASS_BARS = [0, 0, -2, 3];
 
-export class StudioAudioEngine {
+export class ArenaAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
-  private volume = 0.65;
+  private volume = 0.72;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -33,9 +32,8 @@ export class StudioAudioEngine {
   }
 
   private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
-    const sampleRate = ctx.sampleRate;
-    const length = Math.floor(sampleRate * 0.25);
-    const buffer = ctx.createBuffer(1, length, sampleRate);
+    const length = Math.floor(ctx.sampleRate * 0.3);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < length; i++) {
       data[i] = Math.random() * 2 - 1;
@@ -54,233 +52,217 @@ export class StudioAudioEngine {
     }
   }
 
-  public setVolume(volume: number): void {
-    this.volume = Math.max(0, Math.min(1, volume));
-    if (this.masterGain && this.ctx && !this.muted) {
-      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.015);
+  /**
+   * Steady rhythmic tempo clock: "tik · tik · tik · TAK"
+   * Gradually builds energy with level and danger proximity.
+   */
+  public playSteadyTick(
+    beatIndex: number,
+    dangerRatio: number,
+    level: number,
+    rootMidi: number
+  ): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const beatInBar = beatIndex % 4;
+    const isAccent = beatInBar === 0;
+    const barIndex = Math.floor(beatIndex / 4) % BASS_BARS.length;
+
+    // 1. Crisp tactile studio woodblock / metronome tick ("tik · tik · tik · TAK")
+    const tickOsc = ctx.createOscillator();
+    const tickGain = ctx.createGain();
+    tickOsc.type = 'triangle';
+    const startFreq = isAccent ? 1240 : 880;
+    const endFreq = isAccent ? 760 : 580;
+    tickOsc.frequency.setValueAtTime(startFreq, now);
+    tickOsc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.036);
+
+    tickGain.gain.setValueAtTime(0.001, now);
+    tickGain.gain.linearRampToValueAtTime(isAccent ? 0.24 : 0.16, now + 0.004);
+    tickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
+
+    tickOsc.connect(tickGain);
+    tickGain.connect(this.masterGain);
+    tickOsc.start(now);
+    tickOsc.stop(now + 0.052);
+
+    // Subtle crisp transient click on every tick
+    if (this.noiseBuffer) {
+      const click = ctx.createBufferSource();
+      click.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(isAccent ? 3600 : 2800, now);
+      bp.Q.value = 3.0;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(isAccent ? 0.14 : 0.09, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
+      click.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+      click.start(now);
+      click.stop(now + 0.02);
     }
+
+    // 2. Heartbeat sub-bass pulse on beats 1 & 3 (builds authentic arcade drive)
+    if (beatInBar === 0 || beatInBar === 2) {
+      const bassOsc = ctx.createOscillator();
+      const bassGain = ctx.createGain();
+      const bassFilter = ctx.createBiquadFilter();
+
+      const bassMidi = rootMidi + BASS_BARS[barIndex] + (beatInBar === 2 ? 7 : 0);
+      bassOsc.type = 'sine';
+      bassOsc.frequency.setValueAtTime(beatInBar === 0 ? 115 : midiToFreq(bassMidi), now);
+      if (beatInBar === 0) {
+        bassOsc.frequency.exponentialRampToValueAtTime(44, now + 0.13);
+      }
+
+      bassFilter.type = 'lowpass';
+      bassFilter.frequency.setValueAtTime(280 + level * 25, now);
+
+      const peak = beatInBar === 0 ? 0.28 : 0.14 + Math.min(0.1, level * 0.018);
+      bassGain.gain.setValueAtTime(peak, now);
+      bassGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+
+      bassOsc.connect(bassFilter);
+      bassFilter.connect(bassGain);
+      bassGain.connect(this.masterGain);
+      bassOsc.start(now);
+      bassOsc.stop(now + 0.18);
+    }
+
+    // 3. Urgent warning high-tick when bricks enter the Danger Zone
+    if (dangerRatio > 0.62) {
+      const warnOsc = ctx.createOscillator();
+      const warnGain = ctx.createGain();
+      warnOsc.type = 'sine';
+      warnOsc.frequency.setValueAtTime(1760, now + 0.06);
+      warnGain.gain.setValueAtTime(0.001, now + 0.06);
+      warnGain.gain.linearRampToValueAtTime(0.07 + dangerRatio * 0.05, now + 0.065);
+      warnGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      warnOsc.connect(warnGain);
+      warnGain.connect(this.masterGain);
+      warnOsc.start(now + 0.06);
+      warnOsc.stop(now + 0.12);
+    }
+  }
+
+  /** Subtle heavy masonry drop thud when the brick wall steps downward */
+  public playWallStep(): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(84, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.1);
+
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.13);
   }
 
   /**
-   * Plays one 8th-note groove step (stepIndex = 0, 1, 2, ...).
-   * 8 steps per 4/4 bar.
+   * "DAR!" Shockwave explosion + staggered crystalline brick shatter chimes
    */
-  public playGrooveStep(stepIndex: number, rootMidi: number, turboEnergy: boolean): void {
+  public playShockwaveBlast(chainCount: number, rootMidi: number): void {
     if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
     const now = ctx.currentTime;
-    const stepInBar = stepIndex % 8;
-    const barIndex = Math.floor(stepIndex / 8) % BASS_PROGRESSION.length;
-    const bassRoot = rootMidi + BASS_PROGRESSION[barIndex];
 
-    // Kick on beats 1 & 3 (or 4-on-the-floor in turbo energy)
-    if (stepInBar === 0 || stepInBar === 4 || (turboEnergy && (stepInBar === 2 || stepInBar === 6))) {
-      this.triggerKick(ctx, now, stepInBar === 0 ? 0.34 : 0.26);
+    // 1. Punchy "DAR!" low-end shockwave boom
+    const boomOsc = ctx.createOscillator();
+    const boomGain = ctx.createGain();
+    boomOsc.type = 'sine';
+    boomOsc.frequency.setValueAtTime(165 + Math.min(40, chainCount * 10), now);
+    boomOsc.frequency.exponentialRampToValueAtTime(36, now + 0.22);
+
+    boomGain.gain.setValueAtTime(0.36 + Math.min(0.14, chainCount * 0.04), now);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+
+    boomOsc.connect(boomGain);
+    boomGain.connect(this.masterGain);
+    boomOsc.start(now);
+    boomOsc.stop(now + 0.26);
+
+    // 2. Filtered noise shatter crackle
+    if (this.noiseBuffer) {
+      const burst = ctx.createBufferSource();
+      burst.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(2400, now);
+      filter.frequency.exponentialRampToValueAtTime(520, now + 0.14);
+      filter.Q.value = 1.1;
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.24, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+      burst.connect(filter);
+      filter.connect(g);
+      g.connect(this.masterGain);
+      burst.start(now);
+      burst.stop(now + 0.16);
     }
 
-    // Tight electronic snare/rim on beats 2 & 4
-    if (stepInBar === 2 || stepInBar === 6) {
-      this.triggerSnare(ctx, now, 0.16);
-    }
+    // 3. Staggered musical shatter pops for each brick caught in the shockwave
+    const chimes = Math.min(5, Math.max(1, chainCount));
+    for (let i = 0; i < chimes; i++) {
+      const start = now + i * 0.045;
+      const freq = midiToFreq(rootMidi + 24 + PENTATONIC[i % PENTATONIC.length]);
 
-    // Crisp studio hi-hat on off-beats
-    if (stepInBar % 2 === 1) {
-      this.triggerHat(ctx, now, 0.075);
-    }
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
 
-    // Warm filtered cyber bass pulse
-    if (stepInBar === 0 || stepInBar === 3 || stepInBar === 4 || stepInBar === 6) {
-      const noteMidi = stepInBar === 6 ? bassRoot + 7 : bassRoot;
-      this.triggerBass(ctx, now, midiToFreq(noteMidi), stepInBar === 0 ? 0.16 : 0.11);
-    }
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.22, start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
 
-    // Subtle glassy studio arp shimmer
-    if (stepInBar === 0 || stepInBar === 3 || stepInBar === 5) {
-      const arpNote =
-        rootMidi + 12 + PENTATONIC_OFFSETS[(stepIndex + barIndex * 2) % 5];
-      this.triggerArp(ctx, now, midiToFreq(arpNote), 0.045);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.24);
     }
   }
 
-  private triggerKick(ctx: AudioContext, now: number, gainPeak: number): void {
-    if (!this.masterGain) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(128, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.12);
-
-    gain.gain.setValueAtTime(gainPeak, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.19);
-  }
-
-  private triggerSnare(ctx: AudioContext, now: number, gainPeak: number): void {
-    if (!this.masterGain || !this.noiseBuffer) return;
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1800, now);
-    filter.Q.value = 1.2;
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(gainPeak, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
-
-    noise.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
-    noise.start(now);
-    noise.stop(now + 0.1);
-  }
-
-  private triggerHat(ctx: AudioContext, now: number, gainPeak: number): void {
-    if (!this.masterGain || !this.noiseBuffer) return;
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'highpass';
-    filter.frequency.setValueAtTime(7400, now);
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(gainPeak, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
-
-    noise.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
-    noise.start(now);
-    noise.stop(now + 0.045);
-  }
-
-  private triggerBass(ctx: AudioContext, now: number, freq: number, gainPeak: number): void {
-    if (!this.masterGain) return;
-    const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
-
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, now);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(420, now);
-    filter.frequency.exponentialRampToValueAtTime(140, now + 0.22);
-
-    gain.gain.setValueAtTime(gainPeak, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.25);
-  }
-
-  private triggerArp(ctx: AudioContext, now: number, freq: number, gainPeak: number): void {
-    if (!this.masterGain) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, now);
-
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.17);
-  }
-
-  private triggerKeyClick(ctx: AudioContext, now: number, brightness = 2600): void {
-    if (!this.masterGain || !this.noiseBuffer) return;
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(brightness, now);
-    filter.Q.value = 2.4;
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.24, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
-    src.start(now);
-    src.stop(now + 0.028);
-  }
-
-  public playPerfect(combo: number, rootMidi: number): void {
+  public playLevelUp(rootMidi: number): void {
     if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
     const now = ctx.currentTime;
-    this.triggerKeyClick(ctx, now, 3200);
-
-    const degree = PENTATONIC_OFFSETS[Math.min(combo, 24) % PENTATONIC_OFFSETS.length];
-    const baseFreq = midiToFreq(rootMidi + 24 + degree);
-
-    // Dual-oscillator tactile studio chime
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc1.type = 'triangle';
-    osc1.frequency.setValueAtTime(baseFreq, now);
-    osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(baseFreq * 1.5, now);
-
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.24, now + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-
-    osc1.connect(gain);
-    osc2.connect(gain);
-    gain.connect(this.masterGain);
-
-    osc1.start(now);
-    osc2.start(now);
-    osc1.stop(now + 0.25);
-    osc2.stop(now + 0.25);
+    [0, 4, 7, 12].forEach((offset, idx) => {
+      const start = now + idx * 0.06;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(midiToFreq(rootMidi + 12 + offset), start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.18, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
+      osc.connect(gain);
+      gain.connect(this.masterGain!);
+      osc.start(start);
+      osc.stop(start + 0.3);
+    });
   }
 
-  public playGood(rootMidi: number): void {
-    if (this.muted) return;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return;
-
-    const now = ctx.currentTime;
-    this.triggerKeyClick(ctx, now, 2100);
-
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(midiToFreq(rootMidi + 19), now);
-
-    gain.gain.setValueAtTime(0.18, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.17);
-  }
-
-  public playWrong(): void {
+  public playWrongFizzle(): void {
     if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
@@ -291,88 +273,49 @@ export class StudioAudioEngine {
     const gain = ctx.createGain();
 
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(165, now);
-    osc.frequency.exponentialRampToValueAtTime(108, now + 0.1);
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(102, now + 0.09);
 
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(480, now);
+    filter.frequency.setValueAtTime(420, now);
 
-    gain.gain.setValueAtTime(0.17, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
 
     osc.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.13);
+    osc.stop(now + 0.12);
   }
 
-  public playMiss(): void {
+  public playGameOver(): void {
     if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(98, now);
-    osc.frequency.exponentialRampToValueAtTime(50, now + 0.16);
-
-    gain.gain.setValueAtTime(0.22, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.19);
-  }
-
-  public playCountdown(isGo: boolean): void {
-    if (this.muted) return;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return;
-
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(isGo ? 880 : 440, now);
-
-    gain.gain.setValueAtTime(0.2, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (isGo ? 0.28 : 0.12));
-
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + (isGo ? 0.3 : 0.14));
-  }
-
-  public playComplete(cleared: boolean): void {
-    if (this.muted) return;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return;
-
-    const now = ctx.currentTime;
-    const notes = cleared ? [60, 64, 67, 72, 76] : [55, 51, 48];
-    notes.forEach((midi, idx) => {
-      const start = now + idx * 0.075;
+    [55, 51, 46, 41].forEach((midi, idx) => {
+      const start = now + idx * 0.085;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'triangle';
+      osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(midiToFreq(midi), start);
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.18, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.36);
 
-      osc.connect(gain);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(620, start);
+
+      gain.gain.setValueAtTime(0.16, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+
+      osc.connect(lp);
+      lp.connect(gain);
       gain.connect(this.masterGain!);
       osc.start(start);
-      osc.stop(start + 0.38);
+      osc.stop(start + 0.36);
     });
   }
 }
 
-export const audioEngine = new StudioAudioEngine();
+export const audioEngine = new ArenaAudioEngine();
