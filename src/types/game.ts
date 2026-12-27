@@ -2,6 +2,8 @@ export type PlatformOS = 'win' | 'mac';
 
 export type PackId = 'vscode' | 'figma' | 'productivity';
 
+export type DifficultyStage = 'easy' | 'normal' | 'hardcore';
+
 export type LaneIndex = 0 | 1 | 2 | 3;
 
 export interface KeyCombo {
@@ -38,17 +40,25 @@ export interface ShortcutPack {
 }
 
 export interface LevelConfig {
-  level: number;
+  level: 1 | 2 | 3;
+  stageId: DifficultyStage;
+  stageLabel: 'EASY' | 'NORMAL' | 'HARDCORE';
   bpm: number;
+  /** Semitone brightness/key lift as tempo ramps up across the 3 stages (0, +2, +5) */
+  pitchShift: number;
+  /** Seconds elapsed when this stage starts */
+  stageStartSec: number;
+  /** Seconds elapsed when the next stage begins (null on HARDCORE) */
+  nextStageAtSec: number | null;
   /** Beats between each downward step of the brick wall */
   beatsPerStep: number;
   /** Fraction of a brick row height descended per step */
   stepRowFraction: number;
-  /** Maximum shortcut tier unlocked at this level */
+  /** Maximum shortcut tier unlocked at this moment */
   maxTier: 1 | 2 | 3;
   /** Minimum active bricks kept on screen before forcing an early fresh wave */
   minActiveBricks: number;
-  /** Score multiplier for this level */
+  /** Score multiplier for this stage */
   scoreMultiplier: number;
 }
 
@@ -84,6 +94,7 @@ export interface BrickRunSummary {
   score: number;
   isNewBest: boolean;
   previousBest: number;
+  stageReached: DifficultyStage;
   levelReached: number;
   peakBpm: number;
   bricksDestroyed: number;

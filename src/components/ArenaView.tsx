@@ -6,7 +6,7 @@ import {
   renderArena,
   spawnBrickExplosion,
   type AmbientMote,
-  type EnergyBolt,
+  type BrickImpactFlash,
   type ScorePopup,
   type ShardParticle,
   type ShockwaveRing,
@@ -32,7 +32,9 @@ import type {
   ArenaLayout,
   BrickEntity,
   BrickRunSummary,
+  DifficultyStage,
   HeldModifiers,
+  LevelConfig,
   PackId,
   PlatformOS,
 } from '../types/game';
@@ -52,7 +54,10 @@ interface ArenaViewProps {
 interface HudState {
   score: number;
   scoreBumpId: number;
-  level: number;
+  level: 1 | 2 | 3;
+  stageId: DifficultyStage;
+  stageLabel: 'EASY' | 'NORMAL' | 'HARDCORE';
+  nextStageInSec: number | null;
   bpm: number;
   bricksDestroyed: number;
   streak: number;
@@ -99,6 +104,9 @@ export function ArenaView({
       score: 0,
       scoreBumpId: 0,
       level: lvl1.level,
+      stageId: lvl1.stageId,
+      stageLabel: lvl1.stageLabel,
+      nextStageInSec: lvl1.nextStageAtSec,
       bpm: lvl1.bpm,
       bricksDestroyed: 0,
       streak: 0,
@@ -117,14 +125,17 @@ export function ArenaView({
     score: 0,
     scoreBumpId: 0,
     bricksDestroyed: 0,
-    level: 1,
-    peakBpm: 74,
+    activeStageCfg: getLevelConfig(0) as LevelConfig,
+    level: 1 as 1 | 2 | 3,
+    stageId: 'easy' as DifficultyStage,
+    peakBpm: 120,
+    lastHudSecond: 0,
     streak: 0,
     bestChain: 0,
     wrongKeyCount: 0,
     survivalSeconds: 0,
-    beatAccumulator: 0,
-    beatCount: 0,
+    stepAccumulator: 0,
+    stepCount: 0,
     beatsSinceStep: 0,
     dangerRatio: 0,
     crushed: false,
@@ -132,7 +143,7 @@ export function ArenaView({
     strikeGlowAt: -1000,
     shakeUntilMs: 0,
     shockwaves: [] as ShockwaveRing[],
-    bolts: [] as EnergyBolt[],
+    impacts: [] as BrickImpactFlash[],
     popups: [] as ScorePopup[],
     particles: [] as ShardParticle[],
     motes: createAmbientMotes(1000, 620, 32) as AmbientMote[],
@@ -142,12 +153,19 @@ export function ArenaView({
 
   const syncHud = useCallback(() => {
     const eng = engineRef.current;
-    const lvlCfg = getLevelConfig(eng.bricksDestroyed);
+    const cfg = eng.activeStageCfg;
+    const nextStageInSec =
+      cfg.nextStageAtSec !== null
+        ? Math.max(0, Math.ceil(cfg.nextStageAtSec - eng.survivalSeconds))
+        : null;
     setHud({
       score: eng.score,
       scoreBumpId: eng.scoreBumpId,
-      level: lvlCfg.level,
-      bpm: lvlCfg.bpm,
+      level: cfg.level,
+      stageId: cfg.stageId,
+      stageLabel: cfg.stageLabel,
+      nextStageInSec,
+      bpm: cfg.bpm,
       bricksDestroyed: eng.bricksDestroyed,
       streak: eng.streak,
       dangerRatio: eng.dangerRatio,
@@ -191,14 +209,18 @@ export function ArenaView({
       score: 0,
       scoreBumpId: 0,
       bricksDestroyed: 0,
+      activeStageCfg: lvl1,
       level: lvl1.level,
+      stageId: lvl1.stageId,
       peakBpm: lvl1.bpm,
+      lastHudSecond: 0,
       streak: 0,
       bestChain: 0,
       wrongKeyCount: 0,
       survivalSeconds: 0,
-      beatAccumulator: 0,
-      beatCount: 0,
+      // Pre-load first 16th step so Beat 1 starts immediately on launch
+      stepAccumulator: 60 / lvl1.bpm / 4,
+      stepCount: 0,
       beatsSinceStep: 0,
       dangerRatio: 0,
       crushed: false,
@@ -206,7 +228,7 @@ export function ArenaView({
       strikeGlowAt: -1000,
       shakeUntilMs: 0,
       shockwaves: [],
-      bolts: [],
+      impacts: [],
       popups: [],
       particles: [],
       motes: createAmbientMotes(w, h, 32),
@@ -255,7 +277,7 @@ export function ArenaView({
   const ensureSkySupply = useCallback(
     (nowMs: number, forceExtraPush: boolean) => {
       const eng = engineRef.current;
-      const lvlCfg = getLevelConfig(eng.bricksDestroyed);
+      const lvlCfg = eng.activeStageCfg;
       const activeCount = eng.bricks.filter((b) => b.state === 'active').length;
 
       const topRowY = eng.targetWallOffsetY + eng.topGridRow * eng.layout.rowPitch;
@@ -322,7 +344,7 @@ export function ArenaView({
 
       const eng = engineRef.current;
       const nowMs = performance.now();
-      const lvlCfg = getLevelConfig(eng.bricksDestroyed);
+      const lvlCfg = eng.activeStageCfg;
       const tokens = formatEventTokens(e, os, emulateMacCmdOnWin);
 
       const strike = resolveShortcutStrike({
@@ -343,10 +365,27 @@ export function ArenaView({
       if (strike.hit && strike.primary) {
         const theme = LANE_THEMES[strike.primary.shortcut.lane];
 
-        // Mark all shockwave-caught matching bricks as destroyed & spawn shards
+        // Mark all shockwave-caught connected bricks as destroyed & spawn shatter bursts
+        const waveOriginX = eng.layout.programmerX;
+        const waveOriginY = eng.layout.deskFloorY + 12;
+
         for (const destroyedBrick of strike.allDestroyed) {
           destroyedBrick.state = 'destroyed';
           const rect = getBrickRect(destroyedBrick, eng.wallOffsetY, eng.layout);
+          const dist = Math.hypot(rect.cx - waveOriginX, rect.cy - waveOriginY);
+          const waveDelayMs = Math.min(130, Math.round((dist / Math.max(1, strike.shockwaveRadius)) * 120));
+
+          eng.impacts.push({
+            x: rect.x,
+            y: rect.y,
+            w: rect.w,
+            h: rect.h,
+            color: theme.hex,
+            rgb: theme.rgb,
+            startedAt: nowMs + waveDelayMs,
+            durationMs: 260,
+          });
+
           spawnBrickExplosion(
             eng.particles,
             rect.cx,
@@ -356,34 +395,22 @@ export function ArenaView({
           );
         }
 
-        // Launch programmer energy bolt -> primary brick + expanding DAR! shockwave ring
+        // Emit THICK upward Programmer Shockwave Dome (no laser beam!)
         eng.strikeGlowAt = nowMs;
-        if (strike.allDestroyed.length >= 2) {
-          eng.shakeUntilMs = nowMs + 180;
-        }
-
-        eng.bolts.push({
-          fromX: eng.layout.programmerX,
-          fromY: eng.layout.height - 60,
-          toX: strike.originX,
-          toY: strike.originY,
-          color: theme.hex,
-          startedAt: nowMs,
-          durationMs: 210,
-        });
+        eng.shakeUntilMs = nowMs + (strike.allDestroyed.length >= 2 ? 210 : 120);
 
         eng.shockwaves.push({
-          x: strike.originX,
-          y: strike.originY,
+          x: waveOriginX,
+          y: waveOriginY,
           maxRadius: strike.shockwaveRadius,
           color: theme.hex,
           rgb: theme.rgb,
           startedAt: nowMs,
-          durationMs: 420,
+          durationMs: 440,
+          intensity: strike.allDestroyed.length,
         });
 
-        // Score & streak updates
-        const prevLevel = eng.level;
+        // Score & streak updates (stage progression is strictly time-based!)
         eng.streak += 1;
         eng.bricksDestroyed += strike.allDestroyed.length;
         eng.bestChain = Math.max(eng.bestChain, strike.allDestroyed.length);
@@ -411,22 +438,6 @@ export function ArenaView({
         });
 
         audioEngine.playShockwaveBlast(strike.allDestroyed.length, pack.rootMidi);
-
-        // Check level escalation
-        const nextLevelCfg = getLevelConfig(eng.bricksDestroyed);
-        if (nextLevelCfg.level > prevLevel) {
-          eng.level = nextLevelCfg.level;
-          eng.peakBpm = Math.max(eng.peakBpm, nextLevelCfg.bpm);
-          audioEngine.playLevelUp(pack.rootMidi);
-          eng.popups.push({
-            x: eng.layout.width / 2,
-            y: eng.layout.deskFloorY - 48,
-            text: `LEVEL ${nextLevelCfg.level}`,
-            subtext: `TEMPO ${nextLevelCfg.bpm} BPM`,
-            color: '#FBBF24',
-            startedAt: nowMs,
-          });
-        }
 
         // More bricks destroyed -> keep fresh sky waves rolling in!
         ensureSkySupply(nowMs, remainingActive === 0);
@@ -493,26 +504,83 @@ export function ArenaView({
       lastFrameMs = nowMs;
 
       const eng = engineRef.current;
-      const lvlCfg = getLevelConfig(eng.bricksDestroyed);
-      const secondsPerBeat = 60 / lvlCfg.bpm;
+      let lvlCfg = eng.activeStageCfg;
+      let secondsPerBeat = 60 / lvlCfg.bpm;
+      let secondsPerStep = secondsPerBeat / 4;
 
       if (!pausedRef.current && !eng.crushed && !eng.finished) {
         eng.survivalSeconds += dt;
-        eng.beatAccumulator += dt;
+        eng.stepAccumulator += dt;
 
-        // Fire steady background tick ("tik · tik · tik · TAK")
-        while (eng.beatAccumulator >= secondsPerBeat) {
-          eng.beatAccumulator -= secondsPerBeat;
-          audioEngine.playSteadyTick(eng.beatCount, eng.dangerRatio, lvlCfg.level, pack.rootMidi);
-          eng.beatCount += 1;
-          eng.beatsSinceStep += 1;
+        // Smoothly update in-stage parameters (e.g., tier 1 -> 2 inside EASY, overtime descent in HARDCORE)
+        const targetCfg = getLevelConfig(eng.survivalSeconds);
+        if (targetCfg.level === eng.activeStageCfg.level) {
+          eng.activeStageCfg = targetCfg;
+          lvlCfg = targetCfg;
+        }
 
-          // Step brick wall downward smoothly on every beatsPerStep ticks
-          if (eng.beatsSinceStep >= lvlCfg.beatsPerStep) {
-            eng.beatsSinceStep = 0;
-            eng.targetWallOffsetY += eng.layout.rowPitch * lvlCfg.stepRowFraction;
-            audioEngine.playWallStep();
-            ensureSkySupply(nowMs, false);
+        // Precision 16th-note Jumpstyle / Cyber-Rave groove sequencer
+        while (eng.stepAccumulator >= secondsPerStep) {
+          eng.stepAccumulator -= secondsPerStep;
+
+          // Commit stage BPM & pitch transitions seamlessly on the next bar downbeat!
+          const pendingCfg = getLevelConfig(eng.survivalSeconds);
+          if (pendingCfg.level > eng.activeStageCfg.level && eng.stepCount % 16 === 0) {
+            eng.activeStageCfg = pendingCfg;
+            eng.level = pendingCfg.level;
+            eng.stageId = pendingCfg.stageId;
+            eng.peakBpm = Math.max(eng.peakBpm, pendingCfg.bpm);
+            lvlCfg = pendingCfg;
+            secondsPerBeat = 60 / lvlCfg.bpm;
+            secondsPerStep = secondsPerBeat / 4;
+
+            audioEngine.playStageUp(pendingCfg.level, pack.rootMidi);
+            eng.popups.push({
+              x: eng.layout.width / 2,
+              y: eng.layout.deskFloorY - 48,
+              text: `${pendingCfg.stageLabel} STAGE`,
+              subtext: `TEMPO ${pendingCfg.bpm} BPM`,
+              color: pendingCfg.stageId === 'hardcore' ? '#FB7185' : '#FBBF24',
+              startedAt: nowMs,
+            });
+            syncHud();
+          }
+
+          const scheduleOffset = Math.max(0.004, 0.022 - eng.stepAccumulator);
+          audioEngine.playGrooveStep(
+            eng.stepCount,
+            eng.dangerRatio,
+            lvlCfg.level,
+            lvlCfg.pitchShift,
+            pack.rootMidi,
+            secondsPerStep,
+            scheduleOffset
+          );
+
+          // Quarter-note beat boundary (every 4 sixteenth steps)
+          if (eng.stepCount % 4 === 0) {
+            if (eng.stepCount > 0) {
+              eng.beatsSinceStep += 1;
+            }
+
+            // Step brick wall downward locked strictly onto the bar downbeat
+            if (eng.beatsSinceStep >= lvlCfg.beatsPerStep) {
+              eng.beatsSinceStep = 0;
+              eng.targetWallOffsetY += eng.layout.rowPitch * lvlCfg.stepRowFraction;
+              audioEngine.playWallStep();
+              ensureSkySupply(nowMs, false);
+            }
+          }
+
+          eng.stepCount += 1;
+        }
+
+        // Update stage countdown once per second while advancing toward NORMAL / HARDCORE
+        const curSec = Math.floor(eng.survivalSeconds);
+        if (curSec !== eng.lastHudSecond) {
+          eng.lastHudSecond = curSec;
+          if (eng.activeStageCfg.nextStageAtSec !== null) {
+            syncHud();
           }
         }
 
@@ -540,6 +608,7 @@ export function ArenaView({
             score: eng.score,
             isNewBest: eng.score > previousBest,
             previousBest,
+            stageReached: eng.stageId,
             levelReached: eng.level,
             peakBpm: eng.peakBpm,
             bricksDestroyed: eng.bricksDestroyed,
@@ -559,15 +628,19 @@ export function ArenaView({
         if (eng.shockwaves.length > 0) {
           eng.shockwaves = eng.shockwaves.filter((s) => nowMs - s.startedAt < s.durationMs + 40);
         }
-        if (eng.bolts.length > 0) {
-          eng.bolts = eng.bolts.filter((b) => nowMs - b.startedAt < b.durationMs + 40);
+        if (eng.impacts.length > 0) {
+          eng.impacts = eng.impacts.filter((imp) => nowMs - imp.startedAt < imp.durationMs + 40);
         }
         if (eng.popups.length > 0) {
           eng.popups = eng.popups.filter((p) => nowMs - p.startedAt < 900);
         }
       }
 
-      const beatPhase = Math.max(0, Math.min(1, eng.beatAccumulator / secondsPerBeat));
+      const stepInBeat = Math.max(0, eng.stepCount - 1) % 4;
+      const beatPhase = Math.max(
+        0,
+        Math.min(1, (stepInBeat + eng.stepAccumulator / secondsPerStep) / 4)
+      );
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
       if (ctx) {
@@ -589,7 +662,7 @@ export function ArenaView({
             strikeGlowAt: eng.strikeGlowAt,
             shakeUntilMs: eng.shakeUntilMs,
             shockwaves: eng.shockwaves,
-            bolts: eng.bolts,
+            impacts: eng.impacts,
             popups: eng.popups,
             particles: eng.particles,
             motes: eng.motes,
@@ -631,7 +704,7 @@ export function ArenaView({
       {/* Dedicated Top Arena Score Bar (zero overlap with brick grid!) */}
       <div className="border-b border-slate-800/80 bg-[#0B101D]/95 px-4 py-2 sm:px-6">
         <div className="mx-auto grid max-w-6xl grid-cols-3 items-center gap-3">
-          {/* Left: Pack & Live Tempo */}
+          {/* Left: Pack & Live Stage Tempo */}
           <div className="flex items-center gap-2">
             <span
               className="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -640,8 +713,19 @@ export function ArenaView({
             <span className="whitespace-nowrap text-xs font-bold text-white sm:text-sm">
               {pack.name}
             </span>
-            <span className="whitespace-nowrap rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-bold text-cyan-300">
-              LVL {hud.level} · {hud.bpm} BPM
+            <span
+              className={`whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                hud.stageId === 'hardcore'
+                  ? 'border-rose-400/45 bg-rose-500/20 text-rose-300'
+                  : hud.stageId === 'normal'
+                    ? 'border-amber-400/35 bg-amber-500/15 text-amber-300'
+                    : 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+              }`}
+            >
+              {hud.stageLabel} · {hud.bpm} BPM
+              {hud.nextStageInSec !== null && (
+                <span className="ml-1.5 opacity-80">→ {hud.nextStageInSec}s</span>
+              )}
             </span>
           </div>
 
@@ -697,7 +781,7 @@ export function ArenaView({
               </div>
               <h2 className="mt-1 text-2xl font-bold text-white">{pack.name}</h2>
               <p className="mt-1 font-mono text-xs text-slate-300">
-                Score {hud.score.toLocaleString()} · LVL {hud.level}
+                Score {hud.score.toLocaleString()} · {hud.stageLabel} · {hud.bpm} BPM
               </p>
 
               <div className="mt-5 flex flex-col gap-2.5">

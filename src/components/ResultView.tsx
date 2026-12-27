@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AlertTriangle, ArrowLeft, Flame, RotateCcw, Trophy, Zap } from 'lucide-react';
 import { PACKS } from '../data/packs';
+import { getStageLabel } from '../engine/brickEngine';
 import { getComboForOS } from '../engine/shortcutMatcher';
 import type { BrickRunSummary } from '../types/game';
 import { ShortcutBadges } from './Keycap';
@@ -80,10 +81,18 @@ export function ResultView({ summary, onReplay, onBackToLobby }: ResultViewProps
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="studio-card rounded-2xl p-4">
           <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-slate-400">
-            Level Reached
+            Stage Reached
           </div>
-          <div className="mt-1 font-mono text-2xl font-extrabold text-cyan-300 tabular-nums">
-            LVL {summary.levelReached}
+          <div
+            className={`mt-1 font-mono text-2xl font-extrabold tabular-nums ${
+              summary.stageReached === 'hardcore'
+                ? 'text-rose-300'
+                : summary.stageReached === 'normal'
+                  ? 'text-amber-300'
+                  : 'text-emerald-300'
+            }`}
+          >
+            {getStageLabel(summary.stageReached)}
           </div>
           <div className="font-mono text-[11px] text-slate-400">{summary.peakBpm} BPM peak</div>
         </div>

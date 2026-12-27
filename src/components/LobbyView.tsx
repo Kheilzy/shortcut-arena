@@ -95,7 +95,7 @@ export function LobbyView({
       lastMs = nowMs;
 
       const elapsed = (nowMs - startMs) / 1000;
-      const beatPhase = ((elapsed * 74) / 60) % 1;
+      const beatPhase = ((elapsed * 120) / 60) % 1;
       const gentleBob = Math.sin(elapsed * 0.9) * 14;
 
       const ctx = canvas.getContext('2d');
@@ -118,7 +118,7 @@ export function LobbyView({
             strikeGlowAt: -1000,
             shakeUntilMs: 0,
             shockwaves: [],
-            bolts: [],
+            impacts: [],
             popups: [],
             particles: [],
             motes,
