@@ -115,6 +115,8 @@ export function LobbyView({
             crushed: false,
             accentHex: pack.accentHex,
             accentRgb: pack.accentRgb,
+            stageId: 'easy',
+            skyProgress: 0,
             strikeGlowAt: -1000,
             shakeUntilMs: 0,
             shockwaves: [],
@@ -260,6 +262,10 @@ export function LobbyView({
           </button>
         </div>
       </section>
+
+      <footer className="pointer-events-none absolute inset-x-0 bottom-2.5 z-10 text-center font-mono text-[10px] tracking-wide text-slate-400/75">
+        Original Procedural Web Audio &amp; Canvas · Educational shortcut trainer referencing VS Code &amp; Figma
+      </footer>
     </main>
   );
 }

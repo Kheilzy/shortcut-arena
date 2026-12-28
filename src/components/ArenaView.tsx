@@ -128,6 +128,7 @@ export function ArenaView({
     activeStageCfg: getLevelConfig(0) as LevelConfig,
     level: 1 as 1 | 2 | 3,
     stageId: 'easy' as DifficultyStage,
+    skyProgress: 0,
     peakBpm: 120,
     lastHudSecond: 0,
     streak: 0,
@@ -212,6 +213,7 @@ export function ArenaView({
       activeStageCfg: lvl1,
       level: lvl1.level,
       stageId: lvl1.stageId,
+      skyProgress: 0,
       peakBpm: lvl1.bpm,
       lastHudSecond: 0,
       streak: 0,
@@ -588,6 +590,10 @@ export function ArenaView({
         const diffY = eng.targetWallOffsetY - eng.wallOffsetY;
         eng.wallOffsetY += diffY * Math.min(1, dt * 11);
 
+        // Smooth atmospheric sky blend (0 = EASY sunset, 1 = NORMAL night, 2 = HARDCORE bright moon)
+        const targetSky = eng.stageId === 'hardcore' ? 2 : eng.stageId === 'normal' ? 1 : 0;
+        eng.skyProgress += (targetSky - eng.skyProgress) * Math.min(1, dt * 0.85);
+
         // Evaluate danger line proximity & desk crush
         const danger = evaluateWallDanger(eng.bricks, eng.wallOffsetY, eng.layout);
         if (Math.abs(danger.dangerRatio - eng.dangerRatio) > 0.05) {
@@ -659,6 +665,8 @@ export function ArenaView({
             crushed: eng.crushed,
             accentHex: pack.accentHex,
             accentRgb: pack.accentRgb,
+            stageId: eng.stageId,
+            skyProgress: eng.skyProgress,
             strikeGlowAt: eng.strikeGlowAt,
             shakeUntilMs: eng.shakeUntilMs,
             shockwaves: eng.shockwaves,

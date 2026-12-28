@@ -2,6 +2,7 @@ import { LANE_THEMES } from '../data/packs';
 import type {
   ArenaLayout,
   BrickEntity,
+  DifficultyStage,
   HeldModifiers,
   PlatformOS,
 } from '../types/game';
@@ -76,6 +77,9 @@ export interface ArenaRenderState {
   crushed: boolean;
   accentHex: string;
   accentRgb: string;
+  stageId: DifficultyStage;
+  /** Smoothly interpolated sky state: 0 = EASY sunset, 1 = NORMAL night, 2 = HARDCORE bright-moon midnight */
+  skyProgress: number;
   strikeGlowAt: number;
   shakeUntilMs: number;
   shockwaves: readonly ShockwaveRing[];
@@ -182,9 +186,64 @@ function brickMatchesHeldMod(
   return true;
 }
 
+type RgbTuple = readonly [number, number, number];
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function mixRgb(a: RgbTuple, b: RgbTuple, t: number): RgbTuple {
+  const k = clamp01(t);
+  return [
+    Math.round(lerp(a[0], b[0], k)),
+    Math.round(lerp(a[1], b[1], k)),
+    Math.round(lerp(a[2], b[2], k)),
+  ];
+}
+
+function mixThreeStageRgb(
+  easy: RgbTuple,
+  normal: RgbTuple,
+  hardcore: RgbTuple,
+  skyProgress: number
+): RgbTuple {
+  if (skyProgress <= 1) {
+    return mixRgb(easy, normal, skyProgress);
+  }
+  return mixRgb(normal, hardcore, skyProgress - 1);
+}
+
+function rgbStr(c: RgbTuple, alpha = 1): string {
+  return alpha >= 1
+    ? `rgb(${c[0]}, ${c[1]}, ${c[2]})`
+    : `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${alpha})`;
+}
+
+/** Deterministic night star positions across normalized sky coordinates (x in 0..1, y in 0..1) */
+const SKY_STARS: readonly { x: number; y: number; r: number; phase: number; bright: boolean }[] =
+  Array.from({ length: 46 }, (_, i) => {
+    const h1 = hashString(`star-x-${i}`);
+    const h2 = hashString(`star-y-${i}`);
+    return {
+      x: (h1 % 1000) / 1000,
+      y: 0.04 + ((h2 % 880) / 1000),
+      r: i % 5 === 0 ? 1.85 : i % 2 === 0 ? 1.3 : 0.95,
+      phase: (i * 1.37) % (Math.PI * 2),
+      bright: i % 4 === 0,
+    };
+  });
+
 /**
- * Cozy night study bedroom backdrop with sloped attic roofs & timber rafters on the
- * left and right, bedroom window, floating bookshelf, and warm study lamp glow.
+ * Open-top house cutaway with dynamic 3-stage sky above the horizon blend line:
+ * - EASY (0): Warm sunset dusk sky (sore hari) with soft setting sun & clouds
+ * - NORMAL (1): Calm starry night sky (malam hari) with crescent moon
+ * - HARDCORE (2): Intense midnight sky (tengah malam) with large bright full moon & moonbeams
+ * Compact lower roof eaves frame the outer left/right flanks, while the bedroom window
+ * and study bookshelf sit cleanly inside the slim room walls flanking the programmer.
  */
 function drawStudyRoomBackdrop(
   ctx: CanvasRenderingContext2D,
@@ -193,264 +252,473 @@ function drawStudyRoomBackdrop(
   beatPulse: number,
   accentHex: string,
   accentRgb: string,
-  dangerRatio: number
+  dangerRatio: number,
+  skyProgress: number
 ): void {
   const { width, height, deskFloorY } = layout;
+  const horizonY = Math.round(height * 0.46);
+  const floorTopY = height - 44;
 
-  // 1. Deep Night Bedroom Wall Base
-  const wallGrad = ctx.createLinearGradient(0, 0, 0, height);
-  wallGrad.addColorStop(0, '#070911');
-  wallGrad.addColorStop(0.55, '#0C101C');
-  wallGrad.addColorStop(1, '#121826');
-  ctx.fillStyle = wallGrad;
+  // Slim vertical house interior boundaries snug around the brick arena
+  const roomLeft = Math.max(12, Math.round(layout.playLeft - 8));
+  const roomRight = Math.min(width - 12, Math.round(layout.playLeft + layout.playWidth + 8));
+  const roomWidth = roomRight - roomLeft;
+
+  const sunsetWeight = clamp01(1 - skyProgress); // 1 on EASY -> 0 on NORMAL
+  const nightWeight = clamp01(skyProgress); // 0 on EASY -> 1 on NORMAL/HARDCORE
+  const hardcoreWeight = clamp01(skyProgress - 1); // 0 on EASY/NORMAL -> 1 on HARDCORE
+
+  // Sky palettes per stage: EASY (Sore), NORMAL (Malam), HARDCORE (Tengah Malam Bulan Terang)
+  const skyTop = mixThreeStageRgb([28, 24, 58], [6, 11, 26], [3, 6, 16], skyProgress);
+  const skyMid = mixThreeStageRgb([98, 47, 74], [13, 25, 54], [9, 17, 39], skyProgress);
+  const skyHorizon = mixThreeStageRgb([188, 96, 68], [22, 39, 74], [24, 39, 78], skyProgress);
+  const roomWallTop = mixThreeStageRgb([24, 21, 34], [14, 19, 32], [11, 16, 30], skyProgress);
+  const roomWallBottom = mixThreeStageRgb([15, 16, 26], [11, 15, 25], [9, 13, 24], skyProgress);
+
+  // 1. FULL-WIDTH OPEN SKY BASE (fills top & outer flanks all the way down to horizon/floor)
+  const outerSkyGrad = ctx.createLinearGradient(0, 0, 0, floorTopY);
+  outerSkyGrad.addColorStop(0, rgbStr(skyTop));
+  outerSkyGrad.addColorStop(0.32, rgbStr(skyMid));
+  outerSkyGrad.addColorStop(0.54, rgbStr(skyHorizon));
+  outerSkyGrad.addColorStop(0.84, rgbStr(roomWallTop));
+  outerSkyGrad.addColorStop(1, rgbStr(roomWallBottom));
+  ctx.fillStyle = outerSkyGrad;
   ctx.fillRect(-10, -10, width + 20, height + 20);
 
-  // Subtle vertical bedroom wallpaper / plaster stripes (very low contrast)
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.012)';
-  for (let sx = 0; sx < width; sx += 44) {
-    ctx.fillRect(sx, 0, 20, height);
+  // 2. CELESTIAL SKY ELEMENTS (Open sky above horizonY, positioned clearly in side sky & upper air)
+  const leftSkyCx = roomLeft > 72 ? roomLeft * 0.5 : width * 0.1;
+  const rightSkyCx = width - roomRight > 72 ? roomRight + (width - roomRight) * 0.5 : width * 0.9;
+
+  // --- EASY (Sore Hari): Warm low setting sun glow + drifting soft dusk clouds ---
+  if (sunsetWeight > 0.02) {
+    ctx.save();
+    ctx.globalAlpha = sunsetWeight;
+
+    const sunX = leftSkyCx;
+    const sunY = Math.max(66, horizonY * 0.66);
+
+    // Wide warm horizon sunset wash across the open sky
+    const duskWash = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, Math.max(260, width * 0.36));
+    duskWash.addColorStop(0, 'rgba(253, 186, 116, 0.42)');
+    duskWash.addColorStop(0.35, 'rgba(234, 118, 84, 0.24)');
+    duskWash.addColorStop(1, 'rgba(188, 96, 68, 0)');
+    ctx.fillStyle = duskWash;
+    ctx.fillRect(0, 0, width, horizonY + 90);
+
+    // Soft glowing setting sun orb
+    const sunGrad = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, 22);
+    sunGrad.addColorStop(0, 'rgba(255, 243, 210, 0.95)');
+    sunGrad.addColorStop(0.55, 'rgba(251, 146, 60, 0.78)');
+    sunGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+    ctx.fillStyle = sunGrad;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 22, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Gentle drifting warm dusk clouds in upper sky
+    const drift = (nowMs * 0.008) % (width + 240);
+    ctx.fillStyle = 'rgba(253, 186, 152, 0.14)';
+    for (let c = 0; c < 4; c++) {
+      const cx = ((c * 310 + drift) % (width + 220)) - 110;
+      const cy = 38 + (c % 3) * 44;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 56 + (c % 2) * 18, 13, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 28, cy - 6, 36, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
-  // 2. Bedroom Floor & Warm Dark-Wood Wainscoting / Baseboard behind programmer
-  const floorTopY = height - 46;
+  // --- NORMAL & HARDCORE (Malam & Tengah Malam): Twinkling Stars ---
+  if (nightWeight > 0.05) {
+    ctx.save();
+    for (const star of SKY_STARS) {
+      const sx = star.x * width;
+      const sy = star.y * (horizonY + 24);
+      const twinkle = 0.45 + 0.55 * Math.sin(nowMs * 0.0028 + star.phase);
+      const starBoost = hardcoreWeight > 0 ? 1 + hardcoreWeight * 0.35 : 1;
+      const alpha = clamp01(nightWeight * twinkle * (star.bright ? 0.92 : 0.58) * starBoost);
+      ctx.fillStyle = star.bright
+        ? `rgba(224, 242, 254, ${alpha})`
+        : `rgba(203, 213, 225, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, star.r * (1 + hardcoreWeight * 0.15), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // --- NORMAL (Malam Hari): Crisp Delicate Crescent Moon ---
+  const normalMoonAlpha = clamp01(skyProgress) * clamp01(1 - hardcoreWeight);
+  if (normalMoonAlpha > 0.02) {
+    ctx.save();
+    ctx.globalAlpha = normalMoonAlpha;
+    const mx = rightSkyCx;
+    const my = Math.max(54, horizonY * 0.34);
+
+    // Gentle cool night moon halo
+    const halo = ctx.createRadialGradient(mx, my, 8, mx, my, 76);
+    halo.addColorStop(0, 'rgba(186, 230, 253, 0.28)');
+    halo.addColorStop(1, 'rgba(186, 230, 253, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(mx, my, 76, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crescent silhouette
+    ctx.fillStyle = '#FEF9C3';
+    ctx.beginPath();
+    ctx.arc(mx, my, 16, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = rgbStr(skyMid);
+    ctx.beginPath();
+    ctx.arc(mx + 6.5, my - 3.5, 13.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // --- HARDCORE (Tengah Malam): Large Radiant Bright Full Moon + Silver Moonbeams! ---
+  if (hardcoreWeight > 0.02) {
+    ctx.save();
+    ctx.globalAlpha = hardcoreWeight;
+    const mx = rightSkyCx;
+    const my = Math.max(60, horizonY * 0.34);
+    const moonR = 26 + beatPulse * 1.8;
+
+    // Dramatic bright moonlight beams sweeping diagonally down into the open sky
+    const beamGrad = ctx.createLinearGradient(mx, my, mx - 240, horizonY + 120);
+    beamGrad.addColorStop(0, 'rgba(224, 242, 254, 0.22)');
+    beamGrad.addColorStop(0.55, 'rgba(147, 197, 253, 0.09)');
+    beamGrad.addColorStop(1, 'rgba(147, 197, 253, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(mx - 12, my - 12);
+    ctx.lineTo(mx + 22, my + 16);
+    ctx.lineTo(mx - 170, horizonY + 110);
+    ctx.lineTo(mx - 310, horizonY + 60);
+    ctx.closePath();
+    ctx.fill();
+
+    // Wide luminous silver-blue full-moon halo
+    const bigHalo = ctx.createRadialGradient(mx, my, moonR * 0.6, mx, my, 168);
+    bigHalo.addColorStop(0, 'rgba(248, 250, 252, 0.72)');
+    bigHalo.addColorStop(0.24, 'rgba(191, 219, 254, 0.38)');
+    bigHalo.addColorStop(0.6, 'rgba(96, 165, 250, 0.14)');
+    bigHalo.addColorStop(1, 'rgba(96, 165, 250, 0)');
+    ctx.fillStyle = bigHalo;
+    ctx.beginPath();
+    ctx.arc(mx, my, 168, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bright Full Moon Disc
+    ctx.shadowColor = '#E0F2FE';
+    ctx.shadowBlur = 28;
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.arc(mx, my, moonR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Subtle soft lunar craters so the bright moon feels detailed and crisp
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.beginPath();
+    ctx.arc(mx - 8, my - 5, 5.2, 0, Math.PI * 2);
+    ctx.arc(mx + 7, my + 6, 6.4, 0, Math.PI * 2);
+    ctx.arc(mx + 3, my - 10, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // 3. OPEN-TOP BEDROOM INTERIOR WALL (smooth vertical gradient starting cleanly across horizonY!)
+  const interiorGrad = ctx.createLinearGradient(0, horizonY - 46, 0, floorTopY);
+  interiorGrad.addColorStop(0, rgbStr(roomWallTop, 0));
+  interiorGrad.addColorStop(0.24, rgbStr(roomWallTop, 0.78));
+  interiorGrad.addColorStop(0.46, rgbStr(roomWallTop, 0.96));
+  interiorGrad.addColorStop(1, rgbStr(roomWallBottom, 1));
+  ctx.fillStyle = interiorGrad;
+  ctx.fillRect(roomLeft, horizonY - 46, roomWidth, floorTopY - (horizonY - 46));
+
+  // Subtle vertical bedroom wall texture inside the lower room (faded softly upward into sky!)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(roomLeft, horizonY + 8, roomWidth, Math.max(0, floorTopY - (horizonY + 8)));
+  ctx.clip();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.014)';
+  for (let sx = roomLeft + 16; sx < roomRight; sx += 42) {
+    ctx.fillRect(sx, horizonY + 8, 18, floorTopY - (horizonY + 8));
+  }
+  ctx.restore();
+
+  // Bedroom floor & lower wooden baseboard inside the house
   ctx.fillStyle = '#0A0D16';
   ctx.fillRect(0, floorTopY, width, height - floorTopY + 10);
 
-  // Wainscoting lower wall panel
   const wainscotTop = deskFloorY + 6;
   const wainscotGrad = ctx.createLinearGradient(0, wainscotTop, 0, floorTopY);
-  wainscotGrad.addColorStop(0, '#131927');
-  wainscotGrad.addColorStop(1, '#0E131F');
+  wainscotGrad.addColorStop(0, '#161C2C');
+  wainscotGrad.addColorStop(1, '#0F1421');
   ctx.fillStyle = wainscotGrad;
-  ctx.fillRect(0, wainscotTop, width, Math.max(0, floorTopY - wainscotTop));
+  ctx.fillRect(roomLeft, wainscotTop, roomWidth, Math.max(0, floorTopY - wainscotTop));
 
-  // Subtle wood molding trim line
-  ctx.fillStyle = '#1E263A';
-  ctx.fillRect(0, wainscotTop, width, 3);
-  ctx.fillStyle = '#263047';
+  ctx.fillStyle = '#242D42';
+  ctx.fillRect(roomLeft, wainscotTop, roomWidth, 2.5);
+  ctx.fillStyle = '#2B354D';
   ctx.fillRect(0, floorTopY - 3, width, 3);
 
-  // 3. Left & Right Sloped Attic Roof Eaves with Timber Rafters Texture
-  const sideSpan = Math.max(90, Math.min(230, layout.playLeft + 42));
-  const roofBottomY = Math.min(deskFloorY - 22, height * 0.62);
+  // 4. SLIM VERTICAL ROOM SIDE WALLS (only in the lower bedroom zone — open sky above!)
+  const wallFadeTop = horizonY - 22;
+  for (const wallX of [roomLeft, roomRight]) {
+    const beamGrad = ctx.createLinearGradient(0, wallFadeTop, 0, floorTopY);
+    beamGrad.addColorStop(0, 'rgba(43, 39, 48, 0)');
+    beamGrad.addColorStop(0.24, 'rgba(43, 39, 48, 0.85)');
+    beamGrad.addColorStop(1, 'rgba(31, 29, 38, 1)');
+    ctx.fillStyle = beamGrad;
+    ctx.fillRect(wallX - 3, wallFadeTop, 6, floorTopY - wallFadeTop);
 
-  // Helper to draw a sloped attic roof flank (side = -1 left, +1 right)
-  const drawRoofSlope = (isLeft: boolean) => {
+    const rimGrad = ctx.createLinearGradient(0, wallFadeTop, 0, floorTopY);
+    rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    rimGrad.addColorStop(0.3, hardcoreWeight > 0.3 ? 'rgba(186, 230, 253, 0.22)' : 'rgba(253, 224, 171, 0.14)');
+    rimGrad.addColorStop(1, 'rgba(255, 255, 255, 0.06)');
+    ctx.fillStyle = rimGrad;
+    ctx.fillRect(wallX === roomLeft ? wallX + 2 : wallX - 3, wallFadeTop, 1.5, floorTopY - wallFadeTop);
+  }
+
+  // 5. COMPACT LOWER SLOPED HOUSE ROOF EAVES (outside left & right room walls — neat & small!)
+  const eaveTopY = Math.max(horizonY + 34, floorTopY - 142);
+  const eaveBottomY = floorTopY - 3;
+
+  const drawCompactRoofEave = (isLeft: boolean) => {
+    const availableOut = isLeft ? roomLeft : width - roomRight;
+    if (availableOut < 28) return;
+    const eaveSpan = Math.min(availableOut, 185);
+    const innerX = isLeft ? roomLeft : roomRight;
+    const outerX = isLeft ? Math.max(0, roomLeft - eaveSpan) : Math.min(width, roomRight + eaveSpan);
+
     ctx.save();
     ctx.beginPath();
-    if (isLeft) {
-      ctx.moveTo(0, 0);
-      ctx.lineTo(sideSpan * 1.15, 0);
-      ctx.lineTo(0, roofBottomY);
-    } else {
-      ctx.moveTo(width, 0);
-      ctx.lineTo(width - sideSpan * 1.15, 0);
-      ctx.lineTo(width, roofBottomY);
-    }
+    ctx.moveTo(innerX, eaveTopY);
+    ctx.lineTo(outerX, eaveBottomY);
+    ctx.lineTo(innerX, eaveBottomY);
     ctx.closePath();
 
-    // Rich dark timber attic roof fill
-    const roofGrad = ctx.createLinearGradient(
-      isLeft ? 0 : width,
-      0,
-      isLeft ? sideSpan : width - sideSpan,
-      roofBottomY * 0.55
-    );
-    roofGrad.addColorStop(0, '#1B1820');
-    roofGrad.addColorStop(0.6, '#141520');
-    roofGrad.addColorStop(1, '#0E1019');
+    // Rich dark-timber house roof slope
+    const roofGrad = ctx.createLinearGradient(innerX, eaveTopY, outerX, eaveBottomY);
+    roofGrad.addColorStop(0, '#272026');
+    roofGrad.addColorStop(0.55, '#1B1822');
+    roofGrad.addColorStop(1, '#12131C');
     ctx.fillStyle = roofGrad;
     ctx.fill();
 
-    // Clip to roof triangle and draw diagonal roof wooden planks & shingle/rafter ribs
+    // Clip to triangle and draw neat horizontal roof shingle / tile courses
     ctx.clip();
-    ctx.strokeStyle = 'rgba(255, 224, 185, 0.07)';
-    ctx.lineWidth = 2;
-    const step = 22;
-    for (let offset = -roofBottomY; offset < sideSpan * 1.5; offset += step) {
+    ctx.strokeStyle = 'rgba(255, 230, 200, 0.08)';
+    ctx.lineWidth = 1.5;
+    for (let ry = eaveTopY + 14; ry < eaveBottomY; ry += 14) {
       ctx.beginPath();
-      if (isLeft) {
-        ctx.moveTo(offset, 0);
-        ctx.lineTo(offset - roofBottomY * 0.52, roofBottomY);
-      } else {
-        ctx.moveTo(width - offset, 0);
-        ctx.lineTo(width - offset + roofBottomY * 0.52, roofBottomY);
-      }
+      ctx.moveTo(Math.min(innerX, outerX), ry);
+      ctx.lineTo(Math.max(innerX, outerX), ry);
       ctx.stroke();
     }
-
-    // Horizontal roof purlin cross-beams
-    ctx.strokeStyle = 'rgba(8, 10, 16, 0.65)';
-    ctx.lineWidth = 3;
-    for (let ry = 42; ry < roofBottomY; ry += 56) {
+    ctx.strokeStyle = 'rgba(6, 8, 14, 0.55)';
+    ctx.lineWidth = 1.5;
+    for (let rx = Math.min(innerX, outerX) + 18; rx < Math.max(innerX, outerX); rx += 22) {
       ctx.beginPath();
-      ctx.moveTo(isLeft ? 0 : width - sideSpan * 1.2, ry);
-      ctx.lineTo(isLeft ? sideSpan * 1.2 : width, ry);
+      ctx.moveTo(rx, eaveTopY);
+      ctx.lineTo(rx, eaveBottomY);
       ctx.stroke();
     }
     ctx.restore();
 
-    // Bold inner attic roof beam (rafter border framing the study room!)
+    // Crisp sloped wooden fascia / roof edge catching subtle sky light
     ctx.save();
     ctx.beginPath();
-    if (isLeft) {
-      ctx.moveTo(sideSpan * 1.15, -4);
-      ctx.lineTo(-4, roofBottomY);
-    } else {
-      ctx.moveTo(width - sideSpan * 1.15, -4);
-      ctx.lineTo(width + 4, roofBottomY);
-    }
-    ctx.strokeStyle = '#2B2428';
-    ctx.lineWidth = 10;
+    ctx.moveTo(innerX, eaveTopY);
+    ctx.lineTo(outerX, eaveBottomY);
+    ctx.strokeStyle = '#3B2F30';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(253, 224, 171, 0.14)';
+    ctx.strokeStyle =
+      sunsetWeight > 0.35
+        ? `rgba(253, 186, 116, ${0.28 * sunsetWeight})`
+        : hardcoreWeight > 0.35
+          ? `rgba(224, 242, 254, ${0.3 * hardcoreWeight})`
+          : 'rgba(148, 163, 184, 0.16)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.restore();
   };
 
-  drawRoofSlope(true);
-  drawRoofSlope(false);
+  drawCompactRoofEave(true);
+  drawCompactRoofEave(false);
 
-  // 4. Cozy Bedroom Side Props (shown cleanly when viewport has room beside the desk)
-  const roomMargin = Math.max(0, (width - 260) / 2);
-  if (roomMargin >= 130) {
-    // --- LEFT WALL: Cozy Night Bedroom Window with Moonlight & Framed Poster ---
-    const winW = Math.min(84, Math.max(54, roomMargin * 0.36));
-    const winH = 92;
-    const winX = Math.max(18, Math.min(layout.playLeft * 0.45, width * 0.06));
-    const winY = Math.max(roofBottomY - 12, deskFloorY - 96);
+  // 6. NEATLY ARRANGED INTERIOR BEDROOM PROPS INSIDE [roomLeft..roomRight] FLANKING PROGRAMMER
+  const deskHalfW = 104;
+  const leftZoneLeft = roomLeft + 14;
+  const leftZoneRight = layout.programmerX - deskHalfW - 14;
+  const leftZoneW = leftZoneRight - leftZoneLeft;
 
-    if (winY + winH < floorTopY - 8) {
-      // Soft moonlight wash on bedroom wall
-      const moonWash = ctx.createRadialGradient(
+  // --- LEFT INTERIOR: Clean 4-Pane Bedroom Window (reflects live Sunset / Night / Full Moon sky!) ---
+  if (leftZoneW >= 78) {
+    const winW = Math.min(92, Math.max(66, Math.round(leftZoneW * 0.44)));
+    const winH = Math.min(86, Math.max(66, Math.round(winW * 0.94)));
+    // Positioned neatly closer to the programmer (clean, slim interior framing)
+    const winX = Math.round(leftZoneLeft + (leftZoneW - winW) * 0.58);
+    const winY = Math.max(horizonY + 24, deskFloorY - winH + 14);
+
+    if (winY + winH < floorTopY - 4) {
+      // Soft window light wash matching current time-of-day sky
+      const washColor =
+        sunsetWeight > 0.4
+          ? `rgba(251, 146, 60, ${0.14 * sunsetWeight})`
+          : hardcoreWeight > 0.4
+            ? `rgba(186, 230, 253, ${0.18 * hardcoreWeight})`
+            : 'rgba(96, 165, 250, 0.12)';
+      const winWash = ctx.createRadialGradient(
         winX + winW / 2,
         winY + winH / 2,
         10,
         winX + winW / 2,
         winY + winH / 2,
-        130
+        118
       );
-      moonWash.addColorStop(0, 'rgba(96, 165, 250, 0.12)');
-      moonWash.addColorStop(1, 'rgba(96, 165, 250, 0)');
-      ctx.fillStyle = moonWash;
-      ctx.fillRect(winX - 70, winY - 40, winW + 140, winH + 100);
+      winWash.addColorStop(0, washColor);
+      winWash.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = winWash;
+      ctx.fillRect(winX - 50, winY - 35, winW + 100, winH + 80);
 
-      // Night sky window glass
-      drawRoundedRect(ctx, winX, winY, winW, winH, 4);
-      const skyGrad = ctx.createLinearGradient(winX, winY, winX, winY + winH);
-      skyGrad.addColorStop(0, '#0C1730');
-      skyGrad.addColorStop(1, '#182848');
-      ctx.fillStyle = skyGrad;
+      // Window sky glass matching current live sky stage
+      drawRoundedRect(ctx, winX, winY, winW, winH, 3);
+      const glassGrad = ctx.createLinearGradient(winX, winY, winX, winY + winH);
+      glassGrad.addColorStop(0, rgbStr(skyTop));
+      glassGrad.addColorStop(0.55, rgbStr(skyMid));
+      glassGrad.addColorStop(1, rgbStr(skyHorizon));
+      ctx.fillStyle = glassGrad;
       ctx.fill();
 
-      // Tiny crescent moon & twinkling stars outside
-      ctx.fillStyle = '#FEF3C7';
-      ctx.beginPath();
-      ctx.arc(winX + winW * 0.72, winY + 22, 6.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#0F1C36';
-      ctx.beginPath();
-      ctx.arc(winX + winW * 0.72 + 3.2, winY + 20.5, 5.5, 0, Math.PI * 2);
-      ctx.fill();
+      // Tiny celestial detail inside the window panes
+      if (sunsetWeight > 0.3) {
+        ctx.fillStyle = `rgba(253, 224, 71, ${0.55 * sunsetWeight})`;
+        ctx.beginPath();
+        ctx.arc(winX + winW * 0.3, winY + winH * 0.7, 9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (nightWeight > 0.25) {
+        ctx.fillStyle = `rgba(248, 250, 252, ${0.85 * nightWeight})`;
+        ctx.beginPath();
+        ctx.arc(winX + winW * 0.72, winY + 19, hardcoreWeight > 0.5 ? 7 : 5, 0, Math.PI * 2);
+        ctx.fill();
+        if (hardcoreWeight < 0.6) {
+          ctx.fillStyle = rgbStr(skyTop);
+          ctx.beginPath();
+          ctx.arc(winX + winW * 0.72 + 2.6, winY + 17.5, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = `rgba(226, 232, 240, ${0.6 * nightWeight})`;
+        ctx.fillRect(winX + 14, winY + 16, 1.8, 1.8);
+        ctx.fillRect(winX + 26, winY + 34, 1.6, 1.6);
+      }
 
-      const twinkle = 0.45 + 0.45 * Math.sin(nowMs * 0.003);
-      ctx.fillStyle = `rgba(226, 232, 240, ${twinkle})`;
-      ctx.fillRect(winX + 14, winY + 18, 2, 2);
-      ctx.fillRect(winX + 28, winY + 34, 1.8, 1.8);
-      ctx.fillRect(winX + winW * 0.6, winY + 46, 1.8, 1.8);
-
-      // Window panes & dark wood sill
-      ctx.strokeStyle = '#252B3B';
+      // Clean 4-pane window mullion cross & dark wood frame
+      ctx.strokeStyle = '#2B3347';
       ctx.lineWidth = 3.5;
       ctx.strokeRect(winX, winY, winW, winH);
-      ctx.lineWidth = 2;
+
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.moveTo(winX + winW / 2, winY);
       ctx.lineTo(winX + winW / 2, winY + winH);
-      ctx.moveTo(winX, winY + winH * 0.54);
-      ctx.lineTo(winX + winW, winY + winH * 0.54);
+      ctx.moveTo(winX, winY + winH / 2);
+      ctx.lineTo(winX + winW, winY + winH / 2);
       ctx.stroke();
 
-      // Sill ledge
-      ctx.fillStyle = '#2D3446';
-      ctx.fillRect(winX - 6, winY + winH, winW + 12, 6);
+      // Neat wooden window sill
+      ctx.fillStyle = '#363E54';
+      ctx.fillRect(winX - 6, winY + winH, winW + 12, 5);
     }
+  }
 
-    // --- RIGHT WALL: Floating Study Bookshelf + Potted Plant + Warm Study Lamp ---
-    const shelfW = Math.min(92, Math.max(60, roomMargin * 0.4));
-    const shelfX = width - shelfW - Math.max(18, Math.min(layout.playLeft * 0.45, width * 0.06));
-    const shelfY = Math.max(roofBottomY + 26, deskFloorY - 54);
+  // --- RIGHT INTERIOR: Neat Study Bookshelf + Potted Plant (symmetric to window!) ---
+  const rightZoneLeft = layout.programmerX + deskHalfW + 34; // clears standing desk lamp cleanly
+  const rightZoneRight = roomRight - 14;
+  const rightZoneW = rightZoneRight - rightZoneLeft;
 
-    if (shelfY < floorTopY - 24) {
-      // Warm cozy study corner ambient glow
-      const lampGlow = ctx.createRadialGradient(
+  if (rightZoneW >= 84) {
+    const shelfW = Math.min(108, Math.max(76, Math.round(rightZoneW * 0.52)));
+    const shelfX = Math.round(rightZoneLeft + (rightZoneW - shelfW) * 0.42);
+    const shelfY = Math.max(horizonY + 62, deskFloorY - 8);
+
+    if (shelfY < floorTopY - 18) {
+      // Soft cozy study corner ambient highlight
+      const shelfGlow = ctx.createRadialGradient(
         shelfX + shelfW * 0.5,
-        shelfY + 42,
+        shelfY - 8,
         6,
         shelfX + shelfW * 0.5,
-        shelfY + 42,
-        125
+        shelfY - 8,
+        96
       );
-      lampGlow.addColorStop(
+      shelfGlow.addColorStop(
         0,
         dangerRatio > 0.65
           ? `rgba(244, 63, 94, ${0.14 + beatPulse * 0.08})`
-          : `rgba(251, 191, 36, ${0.12 + beatPulse * 0.04})`
+          : `rgba(251, 191, 36, ${0.1 + beatPulse * 0.03})`
       );
-      lampGlow.addColorStop(1, 'rgba(251, 191, 36, 0)');
-      ctx.fillStyle = lampGlow;
-      ctx.fillRect(shelfX - 70, shelfY - 50, shelfW + 140, 175);
+      shelfGlow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = shelfGlow;
+      ctx.fillRect(shelfX - 45, shelfY - 60, shelfW + 90, 110);
 
-      // Wooden wall shelf plank
-      ctx.fillStyle = '#362D2A';
+      // Clean floating wood shelf & brackets
+      ctx.fillStyle = '#3B302C';
       ctx.fillRect(shelfX, shelfY, shelfW, 6);
-      ctx.fillStyle = '#221C1C';
-      ctx.fillRect(shelfX + 10, shelfY + 6, 4, 10);
-      ctx.fillRect(shelfX + shelfW - 14, shelfY + 6, 4, 10);
+      ctx.fillStyle = '#251F1E';
+      ctx.fillRect(shelfX + 12, shelfY + 6, 4, 9);
+      ctx.fillRect(shelfX + shelfW - 16, shelfY + 6, 4, 9);
 
-      // Row of stacked study books on shelf
+      // Tidy neat books stacked upright
       const books = [
-        { w: 9, h: 26, c: '#334155' },
-        { w: 7, h: 22, c: '#475569' },
-        { w: 10, h: 28, c: '#1E3A5F' },
-        { w: 8, h: 20, c: '#4C1D95' },
-        { w: 9, h: 25, c: '#3F3F46' },
+        { w: 11, h: 30, c: '#334155' },
+        { w: 9, h: 24, c: '#475569' },
+        { w: 12, h: 33, c: '#1E3A5F' },
+        { w: 10, h: 26, c: '#4C1D95' },
+        { w: 10, h: 29, c: '#3F3F46' },
       ];
-      let bx = shelfX + 6;
+      let bx = shelfX + 8;
       for (const bk of books) {
-        if (bx + bk.w > shelfX + shelfW - 22) break;
+        if (bx + bk.w > shelfX + shelfW - 26) break;
         ctx.fillStyle = bk.c;
         ctx.fillRect(bx, shelfY - bk.h, bk.w, bk.h);
-        ctx.fillStyle = 'rgba(255,255,255,0.14)';
-        ctx.fillRect(bx + 1, shelfY - bk.h + 4, bk.w - 2, 2);
-        bx += bk.w + 2;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.fillRect(bx + 1.5, shelfY - bk.h + 5, bk.w - 3, 2);
+        bx += bk.w + 2.5;
       }
 
-      // Cute tiny potted plant on the right end of shelf
-      const potX = shelfX + shelfW - 18;
-      ctx.fillStyle = '#7C2D12';
-      ctx.fillRect(potX, shelfY - 12, 12, 12);
+      // Cute tiny potted succulent on the right end of shelf
+      const potX = shelfX + shelfW - 20;
+      ctx.fillStyle = '#853214';
+      ctx.fillRect(potX, shelfY - 12, 13, 12);
       ctx.fillStyle = '#15803D';
       ctx.beginPath();
-      ctx.ellipse(potX + 6, shelfY - 16, 7, 5, -0.3, 0, Math.PI * 2);
+      ctx.ellipse(potX + 6.5, shelfY - 16, 7.5, 5, -0.3, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#22C55E';
       ctx.beginPath();
-      ctx.ellipse(potX + 8, shelfY - 19, 4, 6, 0.35, 0, Math.PI * 2);
+      ctx.ellipse(potX + 8.5, shelfY - 19.5, 4.2, 6.2, 0.35, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle LED bias strip glow below shelf synced gently to beat
-      ctx.fillStyle = `rgba(${accentRgb}, ${0.22 + beatPulse * 0.2})`;
+      // Subtle beat-synced LED strip under the shelf
+      ctx.fillStyle = `rgba(${accentRgb}, ${0.22 + beatPulse * 0.18})`;
       ctx.fillRect(shelfX + 4, shelfY + 6, shelfW - 8, 2);
     }
   }
 
-  // Subtle ambient warm study lamp standing near right side of programmer desk
-  const deskLampX = layout.programmerX + 122;
-  const deskLampBaseY = height - 46;
-  if (deskLampX + 24 < width) {
+  // Cozy standing study desk lamp right beside the programmer desk
+  const deskLampX = layout.programmerX + 118;
+  const deskLampBaseY = floorTopY;
+  if (deskLampX + 20 < roomRight) {
     ctx.save();
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 3;
@@ -460,7 +728,6 @@ function drawStudyRoomBackdrop(
     ctx.lineTo(deskLampX - 10, deskLampBaseY - 62);
     ctx.stroke();
 
-    // Lamp shade
     ctx.fillStyle = '#1E293B';
     ctx.beginPath();
     ctx.moveTo(deskLampX - 18, deskLampBaseY - 62);
@@ -469,32 +736,30 @@ function drawStudyRoomBackdrop(
     ctx.closePath();
     ctx.fill();
 
-    // Warm cone of study light over desk
     const coneGrad = ctx.createRadialGradient(
       deskLampX - 16,
       deskLampBaseY - 52,
       2,
       deskLampX - 24,
       deskLampBaseY - 34,
-      68
+      66
     );
     coneGrad.addColorStop(0, 'rgba(253, 224, 71, 0.22)');
     coneGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
     ctx.fillStyle = coneGrad;
     ctx.beginPath();
-    ctx.arc(deskLampX - 18, deskLampBaseY - 48, 64, 0, Math.PI * 2);
+    ctx.arc(deskLampX - 18, deskLampBaseY - 48, 62, 0, Math.PI * 2);
     ctx.fill();
 
-    // Lamp base
     ctx.fillStyle = '#475569';
     ctx.fillRect(deskLampX - 9, deskLampBaseY - 3, 18, 4);
     ctx.restore();
   }
 
-  // Unused parameter guard: subtly reflect pack accent on desk edge aura
+  // Subtle floor accent highlight
   ctx.fillStyle = accentHex;
   ctx.globalAlpha = 0.04;
-  ctx.fillRect(0, floorTopY, width, 2);
+  ctx.fillRect(roomLeft, floorTopY, roomWidth, 2);
   ctx.globalAlpha = 1;
 }
 
@@ -929,7 +1194,7 @@ export function renderArena(
     ctx.translate((Math.random() - 0.5) * shakeMag, (Math.random() - 0.5) * shakeMag);
   }
 
-  // 1. Cozy Night Bedroom / Attic Study Backdrop (NO columns!)
+  // 1. Open-Top Bedroom Cutaway with Dynamic 3-Stage Sky (Sunset -> Night -> Bright-Moon Midnight)
   drawStudyRoomBackdrop(
     ctx,
     layout,
@@ -937,7 +1202,8 @@ export function renderArena(
     beatPulse,
     state.accentHex,
     state.accentRgb,
-    state.dangerRatio
+    state.dangerRatio,
+    state.skyProgress
   );
 
   // 2. Subtle Floating Ambient Motes
