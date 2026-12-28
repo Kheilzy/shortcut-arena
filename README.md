@@ -1,28 +1,30 @@
 # Shortcut Arena (Web Edition)
 
-A **Tactile Cyber Studio** rhythm game inspired by Guitar Hero to build real keyboard shortcut muscle memory for **VS Code**, **Figma**, and **daily Productivity** workflows across **Windows** and **macOS**.
+**Shortcut Brick Defense** — an arcade keyboard-shortcut trainer where you play as a programmer studying in an open-roof bedroom, defending your desk from a descending masonry wall of shortcut bricks across **VS Code**, **Figma**, and **Productivity** workflows (**Windows** & **macOS**).
 
-## Features (Day 1 MVP)
+**Live Demo:** https://kheilzy.github.io/shortcut-arena/
 
-- **60fps High-DPI 3D Perspective Highway**: Smooth `requestAnimationFrame` canvas renderer with beat-synchronized grid lines, 4 color-coded semantic lanes (`NAV`, `EDIT`, `POWER`, `OPS`), sculpted 3D keycap notes, shockwaves, and hit sparks.
-- **3 Curated Browser-Safe Shortcut Packs (56 total shortcuts)**:
-  - **VS Code** (19 shortcuts): Quick Open, Command Palette, Multi-Cursor, Line Surgery, Terminal & Sidebar toggles.
-  - **Figma** (20 shortcuts): Vector Tools, Auto Layout, Grouping, Components, Layer Z-Order, Zoom & Alignment.
-  - **Productivity** (17 shortcuts): Clipboard, Formatting, Quick Jump/Link, Paste Plain Text, Quick Submit.
-- **Win / Mac Keymap + Smart `Ctrl → ⌘` Emulation**: Switch between Windows and macOS keymaps anytime. Windows keyboard users practicing Mac shortcuts can use `Ctrl` as `⌘` without triggering the Start Menu.
-- **3 Tempos & 2 Modes**:
-  - **Chill (88 BPM)** · **Flow (112 BPM)** · **Turbo (136 BPM)**
-  - **Arcade Mode** (Shield energy, 1x–4x combo multiplier & Overdrive, rank `S+` to `D`, `localStorage` personal bests) and **Practice Mode** (no-fail stress-free drilling).
-- **Procedural Web Audio API Synthesizer**: 100% original zero-copyright rhythmic backing groove and tactile mechanical hit chimes generated live in the browser.
-- **Post-Run Debrief & Weakest Shortcuts Analytics**: Tracks timing offset (`Early / On Beat / Late`), accuracy breakdown, and ranks the exact shortcuts you missed so you know what to drill next.
+## Core Gameplay & Features
+
+- **Staggered 5–4 Running-Bond Black Brick Wall:** Solid matte-black masonry bricks arranged edge-to-edge in alternating `5` and `4` staggered rows with crisp high-contrast keycap badges and action labels.
+- **Programmer Shockwave Dome (`DAR!`) & Connected Cluster Chains:** Typing any active shortcut emits a thick upward shockwave directly from the programmer's desk that shatters the lowest matching brick plus every stacked or touching identical shortcut brick via BFS flood-fill.
+- **3 Progressive Timed Stages & Living Open-Sky Cutaway:**
+  - **`EASY` (`120 BPM`, `0:00–0:50`)** — Warm sunset sky (*sore hari*) and relaxed descent so you can lock into the beat while memorizing shortcuts.
+  - **`NORMAL` (`136 BPM`, `0:50–1:45`)** — Starry night sky (*malam hari*) with a crescent moon and faster brick pressure.
+  - **`HARDCORE` (`172 BPM`, `1:45+`)** — Deep midnight sky with a bright full moon, silver moonbeams, and endless overtime survival.
+- **3 Browser-Safe Shortcut Packs (56 Shortcuts):**
+  - **VS Code** (19 shortcuts) · **Figma** (20 shortcuts) · **Productivity** (17 shortcuts)
+  - Uses physical `KeyboardEvent.code` capture with zero browser-tab hijacks (`Ctrl+W`, `Ctrl+T`, `Ctrl+N`, etc. are excluded).
+- **Win / Mac Keymaps + Smart `Ctrl → ⌘` Emulation:** Practice either Windows or macOS keymaps on any machine—Windows keyboards can trigger `⌘` shortcuts with `Ctrl` without opening the Start Menu.
+- **100% Copyright-Free Procedural Drum Beat:** Pure studio drum beat (*Kick, Rim-Snare, Closed Tick*) with 8-bar rhythmic variations & turnaround fills synthesized live in Web Audio API (no external audio files).
 
 ## Tech Stack
 
-- **React 19 + TypeScript + Vite**
-- **Tailwind CSS v4**
-- **HTML5 Canvas (High-DPI 2D perspective projection)**
-- **Web Audio API** (procedural synthesis)
-- **Vitest** (unit tests for shortcut matching, chart generation, and timing judgment)
+- **React 19 + TypeScript + Vite + Tailwind CSS v4**
+- **High-DPI HTML5 Canvas** (60fps open-sky bedroom cutaway, solid masonry bricks, thick upward shockwaves & brick shards)
+- **Web Audio API** (100% procedural drum sequencer & SFX)
+- **Vitest** (unit tests for shortcut matching, staggered 5–4 masonry geometry, connected cluster BFS shatter, and timed stage progression)
+- **GitHub Pages + GitHub Actions** (automated test, build & deploy on `main`)
 
 ## Getting Started
 
@@ -31,12 +33,10 @@ npm install
 npm run dev
 ```
 
-### Scripts
-
-- `npm run dev` — Start local Vite dev server
 - `npm test` — Run Vitest unit tests
-- `npm run build` — Type-check with `tsc` and build production bundle
+- `npm run build` — Type-check with `tsc` and build production bundle (`dist/`)
+- `npm run preview` — Preview the production build locally
 
 ## Attribution & Copyright
 
-All sound effects, rhythm grooves, visuals, and shortcut charts are procedurally generated or authored directly in-repo. Product names (**VS Code**, **Figma**) and their standard keyboard shortcuts are referenced solely for educational training purposes.
+All Web Audio synthesis, procedural graphics, textures, and gameplay code are 100% original and authored inside this repository—no copyrighted music or audio recordings are bundled. Product names (**VS Code**, **Figma**) and their standard keyboard shortcuts are referenced strictly for educational training.
